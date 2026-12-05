@@ -23,7 +23,7 @@ from ...webui.flasher import Flasher, FlashTypes
 
 def _content_suffix(path: pathlib.Path) -> str:
     """The suffix that determines the parser, `.fit.gz` included."""
-    if path.suffix == ".gz":
+    if path.suffix.lower() == ".gz":
         return "".join(path.suffixes[-2:])
     return path.suffix
 
@@ -105,7 +105,7 @@ def make_upload_blueprint(
             filename = file.filename
             assert filename is not None
             target_path = pathlib.Path(request.form["directory"]) / filename
-            assert target_path.suffix in [
+            assert target_path.suffix.lower() in [
                 ".csv",
                 ".fit",
                 ".gpx",
