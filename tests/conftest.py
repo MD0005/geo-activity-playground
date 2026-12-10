@@ -122,10 +122,10 @@ def seeded_template(tmp_path_factory: pytest.TempPathFactory) -> pathlib.Path:
             config_accessor.save()
             scan_for_activities(
                 config_accessor,
-                skip_strava=True,
-                skip_hammerhead=True,
+                skip_remote=True,
             )
             # Flush the file, so that copies of it are complete.
+            DB.session.remove()
             DB.engine.dispose()
     finally:
         os.chdir(previous_dir)

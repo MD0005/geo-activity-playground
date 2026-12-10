@@ -1,6 +1,6 @@
 [project]
 name = "geo-activity-playground"
-version = "1.57.0"
+version = "1.58.0"
 description = "Analysis of geo data activities like rides, runs or hikes."
 authors = [{ name = "Martin Ueding", email = "mu@martin-ueding.de" }]
 license = { text = "MIT" }
@@ -43,6 +43,7 @@ dependencies = [
     "gunicorn>=23.0.0; sys_platform != 'win32'",
     "piexif>=1.1.3",
     "markdown>=3.7",
+    "garmin-connect-personal-api-python>=1.1.0",
 ]
 
 [project.scripts]

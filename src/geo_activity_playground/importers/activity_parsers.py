@@ -2,7 +2,7 @@ import datetime
 import gzip
 import logging
 import pathlib
-import xml
+import xml.etree.ElementTree
 from collections.abc import Iterator
 
 import charset_normalizer
@@ -59,7 +59,7 @@ def read_activity(path: pathlib.Path) -> tuple[Activity, pd.DataFrame]:
             raise ActivityParseError("Key error while parsing FIT file") from e
     elif file_type == ".tcx":
         try:
-            timeseries = read_tcx_activity(path, opener)
+            activity, timeseries = read_tcx_activity(path, opener)
         except xml.etree.ElementTree.ParseError as e:
             raise ActivityParseError("Syntax error in TCX file") from e
     elif file_type in [".kml", ".kmz"]:
@@ -160,6 +160,9 @@ def read_fit_activity(path: pathlib.Path, open) -> tuple[Activity, pd.DataFrame]
                             row["gps_accuracy"] = values["gps_accuracy"]
                         rows.append(row)
 
+                    if frame.name == "file_id" and activity.device_from_file is None:
+                        activity.device_from_file = _fit_device_name(values)
+
                     # Additional meta data fields as documented in https://developer.garmin.com/fit/file-types/workout/.
                     if values.get("wkt_name"):
                         activity.name = values["wkt_name"]
@@ -180,6 +183,19 @@ def read_fit_activity(path: pathlib.Path, open) -> tuple[Activity, pd.DataFrame]
     return activity, pd.DataFrame.from_records(rows)
 
 
+def _fit_device_name(file_id: dict) -> str | None:
+    product = next(
+        (
+            file_id[key]
+            for key in ("product_name", "garmin_product", "product")
+            if key in file_id
+        ),
+        None,
+    )
+    parts = [str(part) for part in (file_id.get("manufacturer"), product) if part]
+    return " ".join(parts) or None
+
+
 def _fit_speed_unit_factor(unit: str) -> float:
     if unit == "m/s":
         return 3.6
@@ -196,6 +212,10 @@ def _first_of_tuple(value: float | tuple[float, float]) -> float:
         return float(value)
 
 
+def _local_name(tag: str) -> str:
+    return tag.rpartition("}")[2]
+
+
 def read_gpx_activity(path: pathlib.Path, open) -> tuple[Activity, pd.DataFrame]:
     activity = Activity()
     points = []
@@ -209,6 +229,7 @@ def read_gpx_activity(path: pathlib.Path, open) -> tuple[Activity, pd.DataFrame]
         decoded = str(charset_normalizer.from_bytes(content).best())
         gpx = gpxpy.parse(decoded)
 
+    activity.device_from_file = gpx.creator or None
     for track in gpx.tracks:
         if activity.name is None and track.name:
             activity.name = track.name
@@ -230,36 +251,21 @@ def read_gpx_activity(path: pathlib.Path, open) -> tuple[Activity, pd.DataFrame]
                     "longitude": point.longitude,
                     "elevation": point.elevation,
                 }
-                if point.extensions:
-                    for ext in point.extensions:
-                        if ext.tag == "power" and ext.text:
+                for ext in point.extensions:
+                    match _local_name(ext.tag):
+                        case "power" if ext.text:
                             row["power"] = float(ext.text)
-                        if (
-                            ext.tag
-                            == "{http://www.garmin.com/xmlschemas/TrackPointExtension/v1}TrackPointExtension"
-                        ):
+                        case "TrackPointExtension":
                             for datum in ext:
-                                if (
-                                    datum.tag
-                                    == "{http://www.garmin.com/xmlschemas/TrackPointExtension/v1}hr"
-                                ):
-                                    row["heartrate"] = int(float(datum.text))
-                                if (
-                                    datum.tag
-                                    == "{http://www.garmin.com/xmlschemas/TrackPointExtension/v1}cad"
-                                ):
-                                    row["cadence"] = int(float(datum.text))
-                        if (
-                            ext.tag
-                            == "{http://www.garmin.com/xmlschemas/TrackPointExtension/v2}TrackPointExtension"
-                        ):
-                            for datum in ext:
-                                if (
-                                    datum.tag
-                                    == "{http://www.garmin.com/xmlschemas/TrackPointExtension/v2}PowerInWatts"
-                                    and datum.text
-                                ):
-                                    row["power"] = float(datum.text)
+                                if not datum.text:
+                                    continue
+                                match _local_name(datum.tag):
+                                    case "hr":
+                                        row["heartrate"] = int(float(datum.text))
+                                    case "cad":
+                                        row["cadence"] = int(float(datum.text))
+                                    case "PowerInWatts":
+                                        row["power"] = float(datum.text)
 
                 points.append(row)
     df = pd.DataFrame(points)
@@ -269,7 +275,7 @@ def read_gpx_activity(path: pathlib.Path, open) -> tuple[Activity, pd.DataFrame]
     return activity, df
 
 
-def read_tcx_activity(path: pathlib.Path, opener) -> pd.DataFrame:
+def read_tcx_activity(path: pathlib.Path, opener) -> tuple[Activity, pd.DataFrame]:
     """
     cadence = {NoneType} None
      distance = {float} 7.329999923706055
@@ -293,6 +299,15 @@ def read_tcx_activity(path: pathlib.Path, opener) -> pd.DataFrame:
     data = tcx_reader.read(str(stripped_file))
     stripped_file.unlink()
 
+    activity = Activity()
+    creator = xml.etree.ElementTree.fromstring(content).find(
+        ".//{*}Activity/{*}Creator/{*}Name"
+    )
+    if creator is not None and creator.text:
+        activity.device_from_file = creator.text.strip()
+    elif data.author is not None and data.author.name:
+        activity.device_from_file = data.author.name.strip()
+
     for trackpoint in data.trackpoints:
         if trackpoint.latitude and trackpoint.longitude:
             time = trackpoint.time
@@ -313,8 +328,7 @@ def read_tcx_activity(path: pathlib.Path, opener) -> pd.DataFrame:
             if trackpoint.distance:
                 row["distance"] = trackpoint.distance
             rows.append(row)
-    df = pd.DataFrame(rows)
-    return df
+    return activity, pd.DataFrame(rows)
 
 
 def read_kml_activity(path: pathlib.Path, opener) -> pd.DataFrame:

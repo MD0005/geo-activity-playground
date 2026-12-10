@@ -16,7 +16,7 @@ import urllib.parse
 import uuid
 import warnings
 import webbrowser
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any, Literal
 from wsgiref.types import StartResponse, WSGIApplication, WSGIEnvironment
 
@@ -55,6 +55,7 @@ from ..core.raster_map import (
     TileGetter,
 )
 from ..core.scan import scan_for_activities
+from ..core.sources import DateRange
 from ..features.activity.blueprint import make_activity_blueprint
 from ..features.activity_photos.blueprint import make_photo_blueprint
 from ..features.activity_photos.model import Photo
@@ -80,7 +81,6 @@ from ..features.heatmap.model import HeatmapTileCache  # noqa: F401
 from ..features.maintenance.blueprint import make_maintenance_blueprint
 from ..features.pictures.blueprint import make_pictures_blueprint
 from ..features.places.blueprint import make_places_blueprint
-from ..features.places.model import Place
 from ..features.plot_builder.blueprint import make_plot_builder_blueprint
 from ..features.plot_builder.model import PlotSpec  # noqa: F401
 from ..features.segments.blueprint import make_segments_blueprint
@@ -96,6 +96,7 @@ from ..features.summary.blueprint import make_summary_blueprint
 from ..features.tile.blueprint import make_tile_blueprint
 from ..features.upload.blueprint import make_upload_blueprint
 from .authenticator import Authenticator
+from .blueprints.collections_blueprint import make_collections_blueprint
 from .blueprints.entry_views import register_entry_views
 from .blueprints.search_blueprint import make_search_blueprint
 from .blueprints.settings_blueprint import make_settings_blueprint
@@ -390,6 +391,10 @@ def create_app(
         ),
         ("/bubble-chart", make_bubble_chart_blueprint()),
         ("/calendar", make_calendar_blueprint(config_accessor)),
+        (
+            "/collections",
+            make_collections_blueprint(config_accessor, authenticator, flasher),
+        ),
         ("/eddington", register_eddington_blueprint(authenticator)),
         (
             "/equipment",
@@ -469,7 +474,6 @@ def create_app(
             "map_tile_attribution": config_accessor.map().map_tile_attribution,
             "currency": config_accessor.ui().currency,
             "show_progress_markers": config_accessor.ui().show_progress_markers,
-            "request_url": urllib.parse.quote_plus(request.url),
             "explorer_zoom_levels": sorted(config_accessor.ui().explorer_zoom_levels)
             or [14],
             "hillshade_opacity": config_accessor.tile().hillshade_opacity,
@@ -483,9 +487,6 @@ def create_app(
         ).all()
         variables["tags_avail"] = DB.session.scalars(
             sqlalchemy.select(Tag).order_by(Tag.tag)
-        ).all()
-        variables["places_avail"] = DB.session.scalars(
-            sqlalchemy.select(Place).order_by(Place.name)
         ).all()
         variables["photo_count"] = DB.session.scalar(
             sqlalchemy.select(sqlalchemy.func.count()).select_from(Photo)
@@ -503,10 +504,7 @@ def web_ui_main(
     skip_reload: bool,
     host: str,
     port: int,
-    strava_begin: str | None,
-    strava_end: str | None,
-    hammerhead_begin: str | None = None,
-    hammerhead_end: str | None = None,
+    date_ranges: Mapping[str, DateRange],
     http_server: Literal["waitress", "werkzeug", "gunicorn"] = "gunicorn",
     threads: int = 8,
     workers: int | None = None,
@@ -555,13 +553,7 @@ def web_ui_main(
 
     if not skip_reload:
         with app.app_context():
-            scan_for_activities(
-                config_accessor,
-                strava_begin=strava_begin,
-                strava_end=strava_end,
-                hammerhead_begin=hammerhead_begin,
-                hammerhead_end=hammerhead_end,
-            )
+            scan_for_activities(config_accessor, date_ranges)
 
     # Migrate Photos/original/ → Photos/ (flatten inbox structure)
     photos_original = pathlib.Path("Photos/original")

@@ -23,6 +23,11 @@
             <dd>{{ activity.equipment.name }}</dd>
             {% endif %}
 
+            {% if activity.device_from_file %}
+            <dt>{{ _('Recording device') }}</dt>
+            <dd>{{ activity.device_from_file }}</dd>
+            {% endif %}
+
             {% if activity.tags %}
             <dt>{{ _('Tags') }}</dt>
             <dd>
@@ -554,6 +559,7 @@
 <ul>
     <li><a href="{{ url_for('similar_routes.activity', id=activity.id) }}">{{ _('Activities along a similar route') }}</a></li>
     <li><a href="{{ url_for('similar_routes.cluster', id=activity.id) }}">{{ _('Route cluster of this activity') }}</a></li>
+    <li><a href="{{ url_for('search.index', q='similar:%d' % activity.id) }}">{{ _('Search for this route') }}</a></li>
 </ul>
 
 {% if similar_activites|length > 0 %}

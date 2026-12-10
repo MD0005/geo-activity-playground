@@ -8,17 +8,20 @@ import pandas as pd
 import sqlalchemy
 
 import geo_activity_playground.features.strava.api_importer as strava_api
+from geo_activity_playground.core import pipeline
 from geo_activity_playground.core.config import ConfigAccessor
 from geo_activity_playground.core.datamodel import (
     DB,
     Activity,
     Equipment,
     Kind,
+    SmartCollection,
     StoredSearchQuery,
     Tag,
     TileVisit,
     activity_tag_association_table,
 )
+from geo_activity_playground.core.sources import DateRange
 from geo_activity_playground.features.activity_photos.model import Photo
 from geo_activity_playground.features.explorer.model import (
     ClusterHistoryEvent,
@@ -99,15 +102,18 @@ def test_wipe_local_state_truncates_user_tables_and_files(client, app, tmp_path)
             group_by="",
         )
         stored_query = StoredSearchQuery(
-            query_json=json.dumps({"name": "Morning Ride"}),
-            is_favorite=False,
+            query_json=json.dumps({"v": 1, "and": [{"name": "Morning Ride"}]}),
             last_used=datetime.datetime(2024, 1, 1),
+        )
+        collection = SmartCollection(
+            name="Morning",
+            query_json=json.dumps({"v": 1, "and": [{"name": "Morning Ride"}]}),
         )
         heatmap_cache = HeatmapTileCache(
             zoom=14,
             tile_x=1,
             tile_y=2,
-            search_query_id=None,
+            collection_id=None,
             counts=b"not-used",
             included_activity_ids=[1],
             num_activities=1,
@@ -138,6 +144,7 @@ def test_wipe_local_state_truncates_user_tables_and_files(client, app, tmp_path)
                 square_bookmark,
                 plot_spec,
                 stored_query,
+                collection,
                 heatmap_cache,
                 place,
                 stay,
@@ -189,6 +196,7 @@ def test_wipe_local_state_truncates_user_tables_and_files(client, app, tmp_path)
             ExplorerTileBookmark,
             SquarePlannerBookmark,
             PlotSpec,
+            SmartCollection,
             StoredSearchQuery,
             HeatmapTileCache,
             Place,
@@ -223,7 +231,7 @@ def test_reset_heatmap_cache_clears_db_table(client, app):
             zoom=14,
             tile_x=1,
             tile_y=2,
-            search_query_id=None,
+            collection_id=None,
             counts=b"payload",
             included_activity_ids=[],
             num_activities=0,
@@ -253,7 +261,7 @@ def test_cleanup_heatmap_cache_stale_removes_old_and_never_used_entries(client, 
             zoom=14,
             tile_x=1,
             tile_y=1,
-            search_query_id=None,
+            collection_id=None,
             counts=b"a",
             included_activity_ids=[],
             num_activities=0,
@@ -263,7 +271,7 @@ def test_cleanup_heatmap_cache_stale_removes_old_and_never_used_entries(client, 
             zoom=14,
             tile_x=1,
             tile_y=2,
-            search_query_id=None,
+            collection_id=None,
             counts=b"b",
             included_activity_ids=[],
             num_activities=0,
@@ -273,7 +281,7 @@ def test_cleanup_heatmap_cache_stale_removes_old_and_never_used_entries(client, 
             zoom=14,
             tile_x=1,
             tile_y=3,
-            search_query_id=None,
+            collection_id=None,
             counts=b"c",
             included_activity_ids=[],
             num_activities=0,
@@ -424,18 +432,14 @@ def test_try_import_strava_does_not_recompute_tiles_per_activity(app, monkeypatc
         lambda *_: SimpleNamespace(
             calories=123,
             moving_time=datetime.timedelta(hours=1),
+            device_name="Garmin Edge 530",
         ),
     )
-    monkeypatch.setattr(strava_api, "update_and_commit", lambda *_: None)
+    monkeypatch.setattr(pipeline, "update_and_commit", lambda *_, **__: None)
     monkeypatch.setattr(pd.DataFrame, "to_parquet", lambda *_: None)
 
     with app.app_context():
-        limit_exceeded = strava_api.try_import_strava(
-            config_accessor=ConfigAccessor(),
-            strava_begin="2020-01-01",
-        )
-
-    assert limit_exceeded is False
+        strava_api.import_from_strava_api(ConfigAccessor(), DateRange("2020-01-01"))
 
 
 def test_strava_checkout_upload_replaces_existing_checkout(client, tmp_path):
